@@ -1,0 +1,171 @@
+---
+title-meta: "Problem Set 3 | Multiple Linear Regression"
+author-meta: "Aryan Anand"
+format:
+  pdf:
+    geometry: margin=0.82in
+    fontsize: 10pt
+execute:
+  echo: true
+  message: false
+---
+
+# Problem Set 3 | Multiple Linear Regression
+
+POLS 602 · Aryan Anand
+
+## Part 1. Electoral accountability in the U.S. House
+
+### 1.1. Research goal
+
+Canes-Wrone, Brady, and Cogan (2002, 127–30) ask whether a House incumbent would lose electoral support by voting more often with the ideological wing of their party. The goal is causal. They distinguish losing votes from losing office: a member can lose votes and still win easily. One ambiguity is that moving toward a party extreme could bring a member closer to an already extreme district.
+
+### 1.2. Estimands
+
+The theoretical quantity is the difference in the same incumbent's next election result under two voting records, with district preferences held fixed. Table 2 estimates a narrower quantity. Among incumbents facing a major-party challenger, it compares expected two-party vote shares at different levels of roll-call extremity, holding measured covariates fixed. Extremity is the ADA liberal-voting score for Democrats and 100 minus that score for Republicans, divided by 100. The full-period slope of $-0.070$ implies that a 25-point move on the original scale predicts a $0.25\times 0.070=0.0175$ loss in vote share, or 1.75 percentage points. The authors also estimate changes in the probability of winning for safe and marginal members. They could clarify whether the target includes a stronger challenger entering *because* the member changed their record (130–31, 133–37).
+
+### 1.3. Identification strategy
+
+The authors compare contested incumbent races from 1956 to 1996. They use the district's presidential vote to adjust for its partisan lean. A strongly Democratic district can both elect a liberal incumbent and give that incumbent a larger margin. The models also account for challenger quality and freshman status, and the 1980–96 analysis includes relative campaign spending. They estimate separate election regressions and a pooled model. For reelection, they model whether the previous margin made a seat safe, then allow the link between roll calls and winning to differ across safe and marginal seats. This accounts for the possibility that past voting helped create that safety (130–36, Tables 1–4).
+
+### 1.4. Assessment of findings
+
+The extremity coefficient is negative across the elections studied. The sign also holds with a broader voting measure, DW-NOMINATE. These checks make the association credible. A causal reading requires incumbents with similar controls to be comparable in other ways that affect their votes and their reelection. A member expecting a close race might moderate before casting the roll calls being scored. Presidential vote is also an imperfect measure of district views on the specific bills the ADA selected. Finally, holding challenger quality or spending fixed could remove part of the electoral response to the record. The estimates capture a consistent electoral penalty, but its size as a total causal effect remains uncertain (131–34). 
+
+### 1.5. Broader contribution
+
+High reelection rates alone tell us little about accountability. A member who anticipates losing votes may moderate enough to keep a comfortable margin. The paper shows that prior voting records help predict seat safety and that even safe members face an electoral penalty. Margins and roll calls can thus reveal pressure that defeats alone miss (134–38).
+
+**Reference.** Canes-Wrone, Brandice, David W. Brady, and John F. Cogan. 2002. “Out of Step, Out of Office: Electoral Accountability and House Members' Voting.” *American Political Science Review* 96(1): 127–140. [doi:10.1017/S0003055402004276](https://doi.org/10.1017/S0003055402004276).
+
+## Part 2. Party fixed effects and thermometer ratings
+
+### 2(a). Common sample and reference party
+
+```{r}
+suppressPackageStartupMessages(library(dplyr))
+library(knitr)
+dat <- read.csv("thermometers_hw03.csv")
+dat <- dat |>
+  filter(!is.na(ft_police), !is.na(ft_muslim)) |>
+  mutate(party_id = relevel(factor(party_id), ref = "Democrat"))
+# Checking that the controls and group labels preserve this sample.
+controls <- c("party_id", "neighborhood", "educ", "race", "sex")
+stopifnot(all(complete.cases(dat[controls])))
+table(dat$party_id)
+```
+
+All models use `r nrow(dat)` respondents. Democrat is the reference category. “Not sure” is a recorded response, so those respondents remain in the sample.
+
+### 2(b). Party means from the coefficients
+
+```{r}
+party_only <- lm(ft_police ~ party_id, data = dat)
+b <- unname(coef(party_only))
+# For Democrats the offset is zero. The other offsets are coefficients.
+offset <- c(0, b[-1])
+means <- data.frame(Party = levels(dat$party_id), Offset = offset,
+                    Mean = b[1] + offset)
+kable(means, digits = 2)
+```
+
+The intercept, 67.83, is the Democrats' mean police rating. Relative to Democrats, Independents score 6.09 points higher, “Not sure” respondents 3.49 higher, Other respondents 4.23 higher, and Republicans 19.61 higher. Adding each difference to 67.83 recovers the party mean in the last column.
+
+{{< pagebreak >}}
+
+### 2(c). Pooled and within-party slopes
+
+```{r}
+pooled <- lm(ft_police ~ ft_muslim, data = dat)
+party_fe <- lm(ft_police ~ ft_muslim + party_id, data = dat)
+c(Pooled = unname(coef(pooled)["ft_muslim"]),
+  Within_party = unname(coef(party_fe)["ft_muslim"]))
+aggregate(cbind(ft_muslim, ft_police) ~ party_id, dat, mean)
+```
+
+Across all respondents, a ten-point warmer Muslim rating predicts a 0.85-point lower police rating. Within a party, the same contrast predicts a 0.17-point higher rating. The pooled slope mixes two comparisons. For example, Republicans average 33.25 on the Muslim thermometer and 87.44 on police, while Democrats average 64.71 and 67.83. Those differences pull the pooled slope down. Party intercepts absorb the differences in group means.
+
+### 2(d). Demeaning and the variation left within parties
+
+```{r}
+dat <- dat |>
+  group_by(party_id) |>
+  mutate(police_within = ft_police - mean(ft_police),
+         muslim_within = ft_muslim - mean(ft_muslim)) |>
+  ungroup()
+demeaned <- lm(police_within ~ muslim_within, data = dat)
+# Both sums of squares use the same original respondents.
+total_ss <- sum((dat$ft_muslim - mean(dat$ft_muslim))^2)
+within_share <- sum(dat$muslim_within^2) / total_ss
+c(Demeaned = unname(coef(demeaned)[2]), Within_share = within_share)
+```
+
+The demeaned slope is 0.01712, the same as the party fixed effects slope. About 83.67% of the total variation in Muslim ratings is within parties. Centering removes the other 16.33%, the variation between party means. Only within-party deviations identify the fixed effects slope.
+
+{{< pagebreak >}}
+
+### 2(e). Precision with party and neighborhood effects
+
+```{r}
+hood_fe <- lm(ft_police ~ ft_muslim + factor(neighborhood), data = dat)
+hood_mean <- ave(dat$ft_muslim, dat$neighborhood, FUN = mean)
+hood_share <- sum((dat$ft_muslim - hood_mean)^2) / total_ss
+models <- list(Pooled = pooled, Party = party_fe, Neighborhood = hood_fe)
+comparison <- data.frame(Model = names(models), Slope = NA_real_,
+                         SE = NA_real_, Residual_SD = NA_real_,
+                         X_share = c(1, within_share, hood_share))
+for (i in seq_along(models)) {
+  fit <- models[[i]]
+  comparison$Slope[i] <- coef(fit)["ft_muslim"]
+  comparison$SE[i] <- coef(summary(fit))["ft_muslim", "Std. Error"]
+  comparison$Residual_SD[i] <- sigma(fit)
+}
+kable(comparison, digits = 4,
+      col.names = c("Model", "Slope", "SE", "Residual SD", "X share"))
+```
+
+The party SE rises slightly, from 0.0116 to 0.0121. Party effects remove some variation in Muslim ratings, but they also reduce unexplained variation in police ratings. For the simulated neighborhoods the SE rises to 0.0296. Only 15.46% of the original predictor variation remains, and the residual SD is close to the pooled value. With ordinary OLS errors, the slope SE equals the residual SD divided by the square root of the remaining predictor sum of squares. Fixed effects can therefore cost precision even when they absorb real group differences.
+
+### 2(f). Controls within parties
+
+```{r}
+controlled <- lm(ft_police ~ ft_muslim + party_id +
+                   factor(educ) + factor(race) + factor(sex), data = dat)
+c(Party_only = unname(coef(party_fe)["ft_muslim"]),
+  With_controls = unname(coef(controlled)["ft_muslim"]))
+```
+
+Adding education, race, and sex raises the slope from 0.0171 to 0.0435. The adjusted ten-point contrast rises from 0.17 to 0.44 police-thermometer points. Party intercepts did not absorb the joint association of these demographics with the two ratings within parties. The change alone cannot tell us which variable accounts for it. An unchanged slope would show little net change from this set of controls in this sample. Individual adjustments could still offset one another, and unmeasured confounding could remain.
+
+{{< pagebreak >}}
+
+### 2(g). Party-specific slopes and model fit
+
+```{r}
+# The interaction adds a separate slope adjustment for each other party.
+interaction_fit <- lm(ft_police ~ ft_muslim * party_id, data = dat)
+# With straight lines, the change from x = 50 to 51 is the party slope.
+at50 <- data.frame(party_id = levels(dat$party_id), ft_muslim = 50)
+at51 <- at50
+at51$ft_muslim <- 51
+slopes <- predict(interaction_fit, at51) - predict(interaction_fit, at50)
+kable(data.frame(Party = at50$party_id, N = as.integer(table(dat$party_id)),
+                 Slope = slopes), digits = 4, row.names = FALSE)
+```
+
+```{r}
+# Joint null: all four additional slope coefficients equal zero.
+f_test <- anova(party_fe, interaction_fit)
+kable(f_test[2, c("Df", "Res.Df", "F", "Pr(>F)")],
+      digits = 5, row.names = FALSE,
+      col.names = c("Numerator df", "Denominator df", "F", "p"))
+fits <- list(Pooled = pooled, Party = party_fe, Interaction = interaction_fit)
+fit_table <- data.frame(Model = names(fits), R2 = NA_real_, RMSE = NA_real_)
+for (i in seq_along(fits)) {
+  fit_table$R2[i] <- summary(fits[[i]])$r.squared
+  fit_table$RMSE[i] <- sqrt(mean(resid(fits[[i]])^2))
+}
+kable(fit_table, digits = 4)
+```
+
+The joint test rejects equal slopes ($F(4,4666)=4.88$, $p=0.00064$). For a ten-point warmer Muslim rating, the model predicts a 0.52-point higher police score for Democrats and a 0.24-point lower score for Independents. The largest slope, 0.326, belongs to the small “Not sure” group ($n=47$). Allowing the five slopes to differ raises $R^2$ from 0.1026 to 0.1063 and lowers in-sample RMSE from 23.29 to 23.24 points. We can detect slope differences, but they add little to overall fit beyond the party intercepts.
