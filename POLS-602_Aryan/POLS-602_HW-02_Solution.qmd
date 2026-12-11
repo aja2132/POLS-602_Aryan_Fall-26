@@ -1,0 +1,173 @@
+---
+title: "Problem Set 2 | Probability and Uncertainty"
+author: "Aryan Anand"
+subtitle: "POLS 602"
+format:
+  pdf:
+    geometry: margin=0.82in
+    fontsize: 10pt
+    fig-width: 6.1
+    fig-height: 2.7
+execute:
+  echo: true
+  message: false
+---
+
+## 1. Simulated treatment and confounding
+
+```{r}
+library(ggplot2)
+library(knitr)
+set.seed(8241)
+
+# Adapted from the recitation's Monte Carlo data-generating function.
+true_dgp <- function(n) {
+  z <- rnorm(n)
+  x <- 0.75 * z + rnorm(n)
+  error <- rexp(n) - 1
+  y <- 1 + 2*x + z + error
+  data.frame(y, x, z)
+}
+observed <- true_dgp(250)
+full <- lm(y ~ x + z, data = observed)
+reg_table <- as.data.frame(coef(summary(full)))
+reg_table[, 4] <- format.pval(reg_table[, 4], digits = 3, eps = 0.0001)
+kable(reg_table, digits = 4,
+      col.names = c("Estimate", "Std. error", "t", "p"))
+```
+
+The confounder $z$ raises both treatment $x$ and outcome $y$. Holding $z$ fixed, a one-unit increase in $x$ raises expected $y$ by 2. In this sample the estimate is `r round(coef(full)["x"], 3)`. Subtracting 1 gives the exponential error mean zero while keeping its right skew.
+
+{{< pagebreak >}}
+
+### 1(a). Sampling distribution of the adjusted slope
+
+```{r}
+# Same as recitation: drawing fresh data, fitting the model, saving the slope.
+mc <- function(obs, trials = 2000) {
+  adjusted <- numeric(trials)
+  omitted <- numeric(trials)
+  for (m in 1:trials) {
+    dat <- true_dgp(obs)
+    adjusted[m] <- coef(lm(y ~ x + z, data = dat))["x"]
+    omitted[m] <- coef(lm(y ~ x, data = dat))["x"]
+  }
+  data.frame(n = obs, adjusted, omitted)
+}
+sims <- rbind(mc(25), mc(250))
+sims$n <- factor(sims$n, labels = c("n = 25", "n = 250"))
+aggregate(adjusted ~ n, sims, function(b) c(mean = mean(b), SD = sd(b)))
+```
+
+```{r}
+# The dashed line marks the true treatment slope.
+ggplot(sims, aes(x = adjusted)) +
+  geom_histogram(bins = 40, fill = "steelblue", colour = "white") +
+  geom_vline(xintercept = 2, linetype = "dashed") +
+  facet_wrap(~ n) + theme_bw() +
+  labs(x = "Adjusted treatment slope", y = "Simulations")
+```
+
+Both distributions center near 2. At $n=250$, the estimates form a tighter, roughly bell-shaped distribution. The simulated SD falls from `r round(sd(sims$adjusted[sims$n == "n = 25"]), 3)` to `r round(sd(sims$adjusted[sims$n == "n = 250"]), 3)`, close to the $1/\sqrt{10}$ change expected when sample size grows tenfold. This illustrates the large-sample normal approximation even with skewed errors.
+
+{{< pagebreak >}}
+
+### 1(b). Bootstrap standard error
+
+```{r}
+# As seen in Recitation: Bootstrap of a mean to a regression slope.
+set.seed(8242)
+samples <- 2000
+n <- nrow(observed)
+boot_slopes <- numeric(samples)
+for (b in 1:samples) {
+  idx <- sample(seq_len(n), size = n, replace = TRUE)
+  fit <- lm(y ~ x + z, data = observed[idx, ])
+  boot_slopes[b] <- coef(fit)["x"]
+}
+boot_se <- sd(boot_slopes)
+c(Bootstrap = boot_se, Model = coef(summary(full))["x", "Std. Error"])
+```
+
+The bootstrap SE is `r round(boot_se, 3)` outcome units per unit of treatment. Re-sampling whole rows keeps each observation's $x$, $z$, and $y$ together. The spread of these estimates measures uncertainty about the slope using the one observed sample.
+
+{{< pagebreak >}}
+
+### 1(c). Omitting the confounder
+
+```{r}
+short <- lm(y ~ x, data = observed)
+coef(short)
+aggregate(omitted ~ n, sims, function(b) c(mean = mean(b), SD = sd(b)))
+
+# Solid line: causal slope. Dashed line: population slope without z.
+short_target <- 2 + 0.75 / (1 + 0.75^2)
+ggplot(sims, aes(x = omitted)) +
+  geom_histogram(bins = 40, fill = "steelblue", colour = "white") +
+  geom_vline(xintercept = 2) +
+  geom_vline(xintercept = short_target, linetype = "dashed") +
+  facet_wrap(~ n) + theme_bw() +
+  labs(x = "Treatment slope with z omitted", y = "Simulations")
+```
+
+The larger sample again gives a narrow, roughly normal distribution, but it centers near 2.48. The upward shift is $1\times\operatorname{Cov}(x,z)/\operatorname{Var}(x)=0.75/(1+0.75^2)=0.48$. Some of the association attributed to treatment comes from $z$. A test of whether the short-regression slope equals 2 can therefore reject with high probability even though the causal effect is exactly 2. A smaller SE makes the biased causal estimate look more precise.
+
+{{< pagebreak >}}
+
+## 2. Differences in plant weight
+
+### 2(a). Two-sample test
+
+```{r}
+# Two independent treatment groups from R's built-in PlantGrowth data.
+plants <- subset(PlantGrowth, group != "ctrl")
+plants$trt2 <- as.integer(plants$group == "trt2")
+w1 <- plants$weight[plants$trt2 == 0]
+w2 <- plants$weight[plants$trt2 == 1]
+means_test <- t.test(w2, w1, alternative = "two.sided")
+kable(data.frame(Mean_1 = mean(w1), Mean_2 = mean(w2),
+                 t = unname(means_test$statistic),
+                 df = unname(means_test$parameter), p = means_test$p.value),
+      digits = 4, col.names = c("Mean 1", "Mean 2", "t", "df", "p"))
+```
+
+I test $H_0:\mu_2-\mu_1=0$ against $H_A:\mu_2-\mu_1\ne 0$ at $\alpha=.05$. A difference in either direction matters. I use Welch's $t$-test because there are only ten plants per group, both population variances are unknown, and the test allows those variances to differ. Mean dried weight was `r round(mean(w2), 3)` under treatment 2 and `r round(mean(w1), 3)` under treatment 1, a difference of `r round(mean(w2)-mean(w1), 3)` weight units. The 95% interval is [`r round(means_test$conf.int[1], 3)`, `r round(means_test$conf.int[2], 3)`]. With $p=`r round(means_test$p.value, 4)`$, I reject equal means.
+
+### 2(b). The same comparison by regression
+
+```{r}
+fit <- lm(weight ~ trt2, data = plants)
+reg <- coef(summary(fit))
+reg_table <- as.data.frame(reg)
+reg_table[, 4] <- format.pval(reg[, 4], digits = 3, eps = 0.0001)
+kable(reg_table, digits = 4, col.names = c("Estimate", "Std. error", "t", "p"))
+```
+
+The intercept is the treatment 1 mean. The indicator slope, `r round(reg[2,1], 3)`, is the extra mean weight under treatment 2. Its SE of `r round(reg[2,2], 3)` estimates how much the difference would vary across repeated samples. The estimate is `r round(reg[2,3], 2)` SEs above zero. Under the equal-variance regression model and a zero slope, the two-sided probability of a $t$ this extreme is `r round(reg[2,4], 4)`. The groups are equal in size, so Welch and ordinary OLS give the same SE here. OLS uses 18 degrees of freedom and Welch uses `r round(means_test$parameter, 2)`, which accounts for the difference in their $p$-values.
+
+{{< pagebreak >}}
+
+### 2(c). Permutation test
+
+```{r}
+set.seed(8243)
+observed_diff <- mean(w2) - mean(w1)
+B <- 10000
+null_diff <- numeric(B)
+for (b in 1:B) {
+  # Shuffling labels without replacement, keeping ten plants in each group.
+  label <- sample(plants$trt2)
+  null_diff[b] <- mean(plants$weight[label == 1]) -
+                  mean(plants$weight[label == 0])
+}
+# A small tolerance includes ties caused by rounding the weights.
+extreme <- sum(abs(null_diff) >= abs(observed_diff) - 1e-10)
+perm_p <- (extreme + 1) / (B + 1)
+ggplot(data.frame(null_diff), aes(x = null_diff)) +
+  geom_histogram(bins = 36, fill = "steelblue", colour = "white") +
+  geom_vline(xintercept = observed_diff, colour = "firebrick") +
+  theme_bw() + labs(x = "Permuted mean difference (treatment 2 minus 1)",
+                    y = "Permutations")
+```
+
+The red line marks the observed difference in the right tail. Under the null that the group labels are exchangeable, `r extreme` of `r format(B, big.mark = ",", scientific = FALSE)` shuffles produced an absolute difference at least as large. The two-sided permutation $p$-value is `r round(perm_p, 4)`, compared with `r round(means_test$p.value, 4)` for Welch and `r round(reg[2,4], 4)` for OLS. All three reject at 5%. The permutation calculation uses shuffled labels as its reference distribution and has some Monte Carlo error. Its exchangeability assumption is stronger than equality of means alone.
